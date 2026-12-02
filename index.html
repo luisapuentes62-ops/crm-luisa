@@ -386,6 +386,7 @@ a.btn{text-decoration:none;display:inline-block}
     <label class="f">Correo<input id="u-correo" type="email" required autocomplete="off" placeholder="correo@ejemplo.com"></label>
     <label class="f">Nombre<input id="u-nombre" type="text" maxlength="80" placeholder="Opcional"></label>
     <label class="note" style="display:flex;gap:8px;align-items:center"><input id="u-admin" type="checkbox" style="width:auto"> Administrador (puede dar acceso a otros y editar Accesos y Redes)</label>
+    <label class="note" style="display:flex;gap:8px;align-items:center"><input id="u-lector" type="checkbox" style="width:auto"> Ve todos los accesos (solo ver, sin editar)</label>
     <div id="u-err" class="note" style="color:#e5484d" role="alert"></div>
     <div class="row" style="justify-content:flex-end"><button type="button" class="btn" data-close>Cancelar</button><button type="submit" class="btn primary" id="usr-save">Crear acceso</button></div>
   </form>
@@ -1002,7 +1003,7 @@ function fechaHum(iso){if(!iso)return 'nunca';const d=new Date(iso);return d.toL
 function usuariosBox(){
   const box=h('div',{class:'panel',style:'margin-top:20px'},
     h('div',{class:'section-head',style:'margin:0 0 8px'},h('h2',{text:'Quién puede entrar al CRM'}),h('span',{class:'spacer'}),h('button',{class:'btn primary',type:'button',onclick:()=>openUsuario()},'Dar acceso')),
-    h('p',{class:'note',style:'margin:0 0 12px',text:'Solo los administradores ven esta parte. Al dar acceso se crea una contraseña temporal para que se la pases a la persona; al entrar, el CRM le pide crear la suya. Los administradores además pueden editar Accesos y Redes.'}));
+    h('p',{class:'note',style:'margin:0 0 12px',text:'Solo los administradores ven esta parte. Al dar acceso se crea una contraseña temporal para que se la pases a la persona; al entrar, el CRM le pide crear la suya. Los administradores además pueden editar Accesos y Redes. Quien tenga «Ve todos los accesos» los ve todos sin poder editarlos; si no, solo ve los que le marques en cada acceso.'}));
   if(usrError){box.append(h('p',{class:'note',style:'color:var(--danger,#e5484d)',text:'No se pudo cargar la lista: '+usrError}));return box}
   if(!usuarios.length){box.append(h('p',{class:'note',text:'Cargando…'}));return box}
   const lista=h('div',{class:'usr-list'});
@@ -1016,6 +1017,9 @@ function usuariosBox(){
       h('div',{class:'usr-i'},h('b',{text:u.nombre||u.email}),u.nombre?h('span',{class:'note',text:u.email}):null,
         h('span',{class:'note',text:(u.yo?'Tú · ':'')+(u.pendiente?'Aún no ha creado su contraseña':'Último ingreso: '+fechaHum(u.ultimo))})),
       h('label',{class:'usr-adm note'},adm,' Administrador'),
+      u.admin?null:(()=>{const lc=h('input',{type:'checkbox'});lc.checked=!!u.lector;
+        lc.onchange=async()=>{lc.disabled=true;try{await usrApi({accion:'lector',id:u.id,valor:lc.checked});toast(lc.checked?'Ahora ve todos los accesos':'Ya no ve todos los accesos');loadUsuarios()}catch(e){toast(e.message);lc.checked=!lc.checked;lc.disabled=false}};
+        return h('label',{class:'usr-adm note',title:'Ve todos los accesos y contraseñas, sin poder editarlos'},lc,' Ve todos los accesos')})(),
       h('div',{class:'row'},h('button',{class:'btn small',type:'button',onclick:()=>nuevaClave(u)},'Nueva contraseña'),quitar)));
   }
   box.append(lista);return box}
@@ -1025,13 +1029,13 @@ function mostrarClave(email,clave,titulo){
   $('#usr-wa').href='https://wa.me/?text='+encodeURIComponent(txt);if(!$('#dlg-usr').open)$('#dlg-usr').showModal()}
 async function nuevaClave(u){try{const r=await usrApi({accion:'clave',id:u.id});mostrarClave(r.email,r.clave,'Nueva contraseña temporal');loadUsuarios()}catch(e){toast(e.message)}}
 function openUsuario(){$('#usr-title').textContent='Dar acceso al CRM';$('#usr-form').hidden=false;$('#usr-ok').hidden=true;
-  $('#u-correo').value='';$('#u-nombre').value='';$('#u-admin').checked=false;$('#u-err').textContent='';
+  $('#u-correo').value='';$('#u-nombre').value='';$('#u-admin').checked=false;$('#u-lector').checked=false;$('#u-err').textContent='';
   const sel=$('#u-equipo');const libres=team.filter(t=>!usuarios.some(u=>u.email===(t.correo||'').toLowerCase()));
   sel.replaceChildren(h('option',{value:'',text:'Otra persona'}),...libres.map(t=>h('option',{value:t.id,text:t.nombre+(t.correo?' ('+t.correo+')':'')})));
   sel.onchange=()=>{const t=team.find(x=>x.id===sel.value);if(t){$('#u-nombre').value=t.nombre;if(t.correo)$('#u-correo').value=t.correo}};
   $('#dlg-usr').showModal()}
 $('#usr-form').addEventListener('submit',async ev=>{ev.preventDefault();const b=$('#usr-save');b.disabled=true;$('#u-err').textContent='';
-  try{const r=await usrApi({accion:'crear',email:$('#u-correo').value.trim(),nombre:$('#u-nombre').value.trim(),admin:$('#u-admin').checked});
+  try{const r=await usrApi({accion:'crear',email:$('#u-correo').value.trim(),nombre:$('#u-nombre').value.trim(),admin:$('#u-admin').checked,lector:$('#u-lector').checked});
     const t=team.find(x=>x.id===$('#u-equipo').value);if(t&&!t.correo){try{await db.collection('equipo').doc(t.id).update({correo:r.email})}catch(e){}}
     mostrarClave(r.email,r.clave,'Acceso creado');loadUsuarios()}catch(e){$('#u-err').textContent=e.message}finally{b.disabled=false}});
 $('#usr-copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText($('#usr-msg').value);toast('Copiado')}catch(e){$('#usr-msg').select();toast('Selecciona y copia el texto')}});
