@@ -176,6 +176,14 @@ select.mini{width:auto;font-size:12px;padding:3px 6px}
 .prox .tt.ed{background:none;border:0;padding:0;text-align:left;font:inherit;color:inherit;cursor:pointer}
 .sub-h{font-size:12px;font-weight:600;color:var(--bad);margin-top:6px}
 .prox{display:flex;align-items:center;gap:8px;font-size:13px;flex-wrap:wrap}
+.adj{display:flex;flex-direction:column;gap:6px}
+.adj-h{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
+.adj-l{display:flex;flex-direction:column;gap:4px}
+.adj-i{display:flex;align-items:center;gap:6px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;font-size:13px}
+.adj-i .n{flex:1;min-width:0;overflow-wrap:anywhere;background:none;border:0;padding:0;text-align:left;font:inherit;color:var(--ink);cursor:pointer}
+.adj-i .n:hover{text-decoration:underline}
+.adj-i .z{font-size:11px;color:var(--muted);white-space:nowrap}
+.adj-i.pend{border-style:dashed}
 .tarea-add{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto auto;gap:6px;margin-top:8px}
 @media (max-width:600px){.tarea-add{grid-template-columns:1fr 1fr}}
 .tarea-add input,.tarea-add select{font-size:13px;padding:6px 8px}
@@ -331,6 +339,8 @@ a.btn{text-decoration:none;display:inline-block}
       <label class="f">Hasta (fecha límite)<input type="date" id="ta-hasta"></label>
     </div>
     <label class="f" style="flex-direction:row;align-items:center;gap:8px;color:var(--ink)"><input type="checkbox" id="ta-fija" style="width:auto">Se repite todos los días (tarea fija)</label>
+    <div class="adj"><div class="adj-h"><span>Documentos adjuntos</span><span class="spacer" style="flex:1"></span><button type="button" class="btn small" id="ta-adj-btn">📎 Adjuntar archivo</button></div>
+      <div class="adj-l" id="ta-adj"></div><input type="file" id="ta-adj-file" multiple hidden></div>
   </div>
   <div class="dlg-f">
     <button type="button" class="btn danger" id="tarea-del" hidden>Eliminar</button>
@@ -519,10 +529,10 @@ function tareaRow(x,t,late){
   const cb=h('input',{type:'checkbox','aria-label':'Hecha',disabled:!canWrite});cb.checked=hechaEn(x,t);cb.style.width='auto';
   cb.addEventListener('change',()=>toggleTarea(x,t,cb.checked));
   const del=h('button',{class:'btn small',type:'button',title:'Eliminar',disabled:!canWrite},'✕');
-  del.addEventListener('click',async()=>{if(!del.dataset.armed){del.dataset.armed='1';del.textContent='¿Eliminar?';return}try{await db.collection('tareas').doc(x.id).delete()}catch(e){writeFail(e)}});
+  del.addEventListener('click',async()=>{if(!del.dataset.armed){del.dataset.armed='1';del.textContent='¿Eliminar?';return}try{await db.collection('tareas').doc(x.id).delete();borrarAdjDe(x)}catch(e){writeFail(e)}});
   const multi=x.hasta&&x.hasta!==x.desde&&!x.fija;
   return h('div',{class:'tarea'+(cb.checked?' ok':''),style:'--bc:'+(x.marca?bc(x.marca):'var(--line)')},cb,
-    h('span',{class:'tx'},h('button',{type:'button',class:'tt ed',title:'Editar tarea',onclick:()=>openTarea(x)},x.texto),h('span',{class:'m',text:[x.marca,multi?('hasta el '+fechaCorta(x.hasta)):null,late?('era para el '+fechaCorta(x.hasta||x.desde)):null].filter(Boolean).join(' · ')})),
+    h('span',{class:'tx'},h('button',{type:'button',class:'tt ed',title:'Editar tarea',onclick:()=>openTarea(x)},x.texto),h('span',{class:'m',text:[x.marca,multi?('hasta el '+fechaCorta(x.hasta)):null,late?('era para el '+fechaCorta(x.hasta||x.desde)):null,(x.adjuntos||[]).length?('📎 '+x.adjuntos.length):null].filter(Boolean).join(' · ')})),
     av(x.responsable,'pub','Responsable'),del);
 }
 function pendientesBox(){
@@ -555,17 +565,76 @@ function openTarea(x){
   $('#ta-marca').replaceChildren(h('option',{value:'',text:'Sin marca'}),...MARCAS.map(m=>h('option',{text:m})));$('#ta-marca').value=x?.marca||'';
   fillPeople($('#ta-resp'),null,x?.responsable||'','Yo (sin asignar)');
   const del=$('#tarea-del');del.hidden=!x||!canWrite;del.textContent='Eliminar';del.dataset.armed='';
+  adjPend=[];renderAdj();$('#ta-adj-btn').disabled=!canWrite;
   $('#tarea-save').disabled=!canWrite;$('#dlg-tarea').showModal();
 }
+// ---------- ADJUNTOS DE TAREAS (Supabase Storage, carpeta privada "adjuntos") ----------
+const ADJ_MAX=20*1024*1024;let adjPend=[];
+const adjStore=()=>window.__sb&&window.__sb.storage.from('adjuntos');
+const pesoTxt=n=>n>=1048576?(n/1048576).toFixed(1)+' MB':Math.max(1,Math.round(n/1024))+' KB';
+const nombreSeguro=n=>n.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^\w.\-]+/g,'_').slice(-80)||'archivo';
+const adjDeTarea=()=>editingTarea?((tareas.find(x=>x.id===editingTarea.id)||editingTarea).adjuntos||[]):[];
+function renderAdj(){
+  const box=$('#ta-adj');if(!box)return;
+  const items=adjDeTarea().map(a=>{
+    const del=h('button',{type:'button',class:'btn small',title:'Quitar adjunto',disabled:!canWrite},'✕');
+    del.onclick=()=>{if(!del.dataset.armed){del.dataset.armed='1';del.textContent='¿Quitar?';return}quitarAdj(a)};
+    return h('div',{class:'adj-i'},h('button',{type:'button',class:'n',title:'Abrir',onclick:()=>abrirAdj(a,false)},'📄 '+a.nombre),h('span',{class:'z',text:pesoTxt(a.tam||0)}),
+      h('button',{type:'button',class:'btn small',title:'Descargar',onclick:()=>abrirAdj(a,true)},'⬇'),del)});
+  const pend=adjPend.map((f,i)=>h('div',{class:'adj-i pend'},h('span',{class:'n',text:'📄 '+f.name}),h('span',{class:'z',text:pesoTxt(f.size)+' · se sube al guardar'}),
+    h('button',{type:'button',class:'btn small',title:'Quitar',onclick:()=>{adjPend.splice(i,1);renderAdj()}},'✕')));
+  box.replaceChildren(...items,...pend);
+  if(!items.length&&!pend.length)box.append(h('span',{class:'note',text:'Sin documentos. Puedes adjuntar PDF, Word, Excel, imágenes… (máx. 20 MB cada uno).'}));
+}
+async function subirAdj(tareaId,files){
+  const st=adjStore();if(!st)throw new Error('sin conexión');const out=[];
+  for(const f of files){
+    const path=tareaId+'/'+Date.now().toString(36)+Math.random().toString(36).slice(2,5)+'-'+nombreSeguro(f.name);
+    const{error}=await st.upload(path,f,{contentType:f.type||'application/octet-stream',upsert:false});
+    if(error){toast('No se subió «'+f.name+'»: '+error.message);continue}
+    out.push({path,nombre:f.name,tam:f.size,tipo:f.type||'',subido:new Date().toISOString()});
+  }
+  return out;
+}
+async function guardarAdj(tareaId,nuevos){
+  if(!nuevos.length)return;const x=tareas.find(t=>t.id===tareaId);
+  await db.collection('tareas').doc(tareaId).update({adjuntos:[...((x&&x.adjuntos)||[]),...nuevos]});
+  if(editingTarea&&editingTarea.id===tareaId)editingTarea={...editingTarea,adjuntos:[...((x&&x.adjuntos)||[]),...nuevos]};
+}
+async function abrirAdj(a,descargar){
+  const st=adjStore();if(!st)return;const w=descargar?null:window.open('about:blank','_blank');
+  const{data,error}=await st.createSignedUrl(a.path,600,descargar?{download:a.nombre}:undefined);
+  if(error){w&&w.close();toast('No se pudo abrir el archivo');return}
+  if(w)w.location.href=data.signedUrl;else{const l=h('a',{href:data.signedUrl,download:a.nombre});document.body.append(l);l.click();l.remove()}
+}
+async function quitarAdj(a){
+  if(!editingTarea)return;const id=editingTarea.id;
+  try{const{error}=await adjStore().remove([a.path]);if(error)throw error;
+    const resto=adjDeTarea().filter(z=>z.path!==a.path);await db.collection('tareas').doc(id).update({adjuntos:resto});
+    editingTarea={...editingTarea,adjuntos:resto};renderAdj();toast('Adjunto quitado')}catch(e){toast('No se pudo quitar el adjunto')}
+}
+async function borrarAdjDe(x){const ps=(x.adjuntos||[]).map(a=>a.path);if(ps.length&&adjStore())try{await adjStore().remove(ps)}catch(e){}}
+$('#ta-adj-btn').addEventListener('click',()=>$('#ta-adj-file').click());
+$('#ta-adj-file').addEventListener('change',async e=>{
+  const files=[...e.target.files];e.target.value='';
+  const ok=files.filter(f=>{if(f.size>ADJ_MAX){toast('«'+f.name+'» pesa más de 20 MB');return false}return true});if(!ok.length)return;
+  if(!editingTarea){adjPend.push(...ok);renderAdj();return}
+  const b=$('#ta-adj-btn');b.disabled=true;b.textContent='Subiendo…';
+  try{const n=await subirAdj(editingTarea.id,ok);await guardarAdj(editingTarea.id,n);renderAdj();if(n.length)toast(n.length===1?'Archivo adjuntado':n.length+' archivos adjuntados')}
+  catch(err){writeFail(err)}finally{b.disabled=!canWrite;b.textContent='📎 Adjuntar archivo'}
+});
 $('#form-tarea').addEventListener('submit',async ev=>{ev.preventDefault();
   const fija=$('#ta-fija').checked;const desde=$('#ta-desde').value||today();let hasta=$('#ta-hasta').value||desde;
   if(fija&&hasta<=desde)hasta='2027-12-31';if(hasta<desde)hasta=desde;
   const d={texto:$('#ta-texto').value.trim(),responsable:$('#ta-resp').value,marca:$('#ta-marca').value,desde,hasta,fija,actualizado:new Date().toISOString()};
   if(!d.texto)return;
-  try{if(editingTarea)await db.collection('tareas').doc(editingTarea.id).update(d);else await db.collection('tareas').add({...d,hechoDias:[],creado:d.actualizado});
-    $('#dlg-tarea').close();toast('Tarea guardada')}catch(e){writeFail(e)}});
+  const sv=$('#tarea-save');sv.disabled=true;
+  try{if(editingTarea)await db.collection('tareas').doc(editingTarea.id).update(d);
+    else{const r=await db.collection('tareas').add({...d,hechoDias:[],creado:d.actualizado});
+      if(adjPend.length){sv.textContent='Subiendo adjuntos…';const n=await subirAdj(r.id,adjPend);if(n.length)await db.collection('tareas').doc(r.id).update({adjuntos:n})}}
+    adjPend=[];$('#dlg-tarea').close();toast('Tarea guardada')}catch(e){writeFail(e)}finally{sv.disabled=!canWrite;sv.textContent='Guardar'}});
 $('#tarea-del').addEventListener('click',async e=>{const b=e.currentTarget;if(!b.dataset.armed){b.dataset.armed='1';b.textContent='¿Seguro? Toca otra vez';return}
-  try{await db.collection('tareas').doc(editingTarea.id).delete();$('#dlg-tarea').close();toast('Tarea eliminada')}catch(err){writeFail(err)}});
+  try{const x=adjDeTarea();await db.collection('tareas').doc(editingTarea.id).delete();borrarAdjDe({adjuntos:x});$('#dlg-tarea').close();toast('Tarea eliminada')}catch(err){writeFail(err)}});
 
 // ---------- SEMANA ----------
 function renderSemana(){
@@ -1308,7 +1377,7 @@ render();
   let confirmed=0;const timer=setTimeout(()=>{if(confirmed<2)setStatus('Los datos aún no cargan; puede que estén desactualizados')},10000);
   const done=()=>{confirmed++;if(confirmed>=2){clearTimeout(timer);setStatus(canWrite?'Guardado en línea':'Solo lectura')}};
   loadAccesos();loadRedes();escucharRedes();loadUsuarios();
-  db.collection('tareas').onSnapshot(s=>{tareas=s.docs.map(d=>({id:d.id,...d.data()}));tareasReady=true;render()},()=>{tareasReady=true;render()});
+  db.collection('tareas').onSnapshot(s=>{tareas=s.docs.map(d=>({id:d.id,...d.data()}));tareasReady=true;render();if($('#dlg-tarea').open&&!$('#ta-adj-btn').disabled)renderAdj()},()=>{tareasReady=true;render()});
   let c1=false,c2=false;
   db.collection('campanas').onSnapshot(s=>{camps=s.docs.map(d=>({id:d.id,...d.data()}));campsReady=true;render()},()=>{campsReady=true;render()});
   db.collection('contenido').onSnapshot(s=>{posts=s.docs.map(d=>({id:d.id,...d.data()}));postsReady=true;if(!s.metadata.fromCache&&!c1){c1=true;done()}render()},()=>{clearTimeout(timer);postsReady=true;setStatus('No se pudo cargar el contenido');render()});
