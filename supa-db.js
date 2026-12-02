@@ -44,8 +44,9 @@
       #login p{margin:0 0 6px;color:#68707a}#login #olvide{border:0;background:none;color:#68707a;font-size:13px;text-decoration:underline;cursor:pointer;justify-self:start;padding:0}#login .err{color:#e5484d;font-size:13px;min-height:18px}`;
     document.head.append(st);document.body.append(o);
     o.querySelector('form').onsubmit=async e=>{e.preventDefault();const f=e.target;const btn=f.querySelector('button');btn.disabled=true;
-      const{error}=await sb.auth.signInWithPassword({email:f.e.value.trim(),password:f.p.value});btn.disabled=false;
-      if(error){o.querySelector('.err').textContent='Correo o contraseña incorrectos.';return}o.remove();ready()};
+      const{data:data2,error}=await sb.auth.signInWithPassword({email:f.e.value.trim(),password:f.p.value});btn.disabled=false;
+      if(error){o.querySelector('.err').textContent='Correo o contraseña incorrectos.';return}o.remove();
+      if(temporal(data2&&data2.user)){setPassUI();return}ready()};
     o.querySelector('#olvide').onclick=async()=>{const em=o.querySelector('input[name=e]').value.trim();const msg=o.querySelector('.err');
       if(!em){msg.textContent='Escribe tu correo arriba y vuelve a tocar aquí.';return}
       await sb.auth.resetPasswordForEmail(em,{redirectTo:location.origin+location.pathname});
@@ -60,15 +61,17 @@
     document.body.append(o);
     o.querySelector('form').onsubmit=async e=>{e.preventDefault();const f=e.target;const err=o.querySelector('.err');
       if(f.p.value!==f.q.value){err.textContent='Las contraseñas no coinciden.';return}
-      const{error}=await sb.auth.updateUser({password:f.p.value});
+      const{error}=await sb.auth.updateUser({password:f.p.value,data:{cambiar_clave:false}});
       if(error){err.textContent='No se pudo guardar: '+error.message;return}
       history.replaceState(null,'',location.pathname);o.remove();ready()};
   }
+  // Contraseña temporal (la puso un administrador): al entrar se pide una propia
+  const temporal=u=>!!(u&&u.user_metadata&&u.user_metadata.cambiar_clave);
   const whenBody=f=>document.body?f():document.addEventListener('DOMContentLoaded',f);
   let recovering=false;
   sb.auth.onAuthStateChange(ev=>{if(ev==='PASSWORD_RECOVERY'&&!recovering){recovering=true;whenBody(()=>{document.getElementById('login')?.remove();setPassUI()})}});
   sb.auth.getSession().then(({data})=>{if(recovering)return;
-    if(data.session&&flow){recovering=true;whenBody(setPassUI)}
+    if(data.session&&(flow||temporal(data.session.user))){recovering=true;whenBody(setPassUI)}
     else if(data.session)ready();else whenBody(loginUI)});
   window.crmLogout=async()=>{await sb.auth.signOut();location.reload()};
   window.claude={async use(n){if(n==='db'){await sessionReady;return db}if(n==='user')return{can:async()=>true};return null}};

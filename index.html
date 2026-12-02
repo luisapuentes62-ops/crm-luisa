@@ -98,6 +98,7 @@ label.f{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--mu
 .alert{display:flex;flex-direction:column;gap:6px}
 /* equipo */
 .team{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.usr-list{display:grid;gap:0}.usr{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}.usr-i{display:grid;gap:2px;flex:1 1 220px;min-width:0}.usr-i b,.usr-i span{overflow-wrap:anywhere}.usr-adm{display:flex;gap:6px;align-items:center;white-space:nowrap}.usr-adm input{width:auto}#usr-ok[hidden],#usr-form[hidden]{display:none!important}
 .note{font-size:13px;color:var(--muted);max-width:68ch}
 dialog{border:1px solid var(--line);border-radius:10px;padding:0;background:var(--panel);color:var(--ink);width:min(760px,calc(100vw - 24px));max-height:calc(100dvh - 24px)}
 dialog::backdrop{background:rgba(10,15,20,.5)}
@@ -378,6 +379,22 @@ a.btn{text-decoration:none;display:inline-block}
   </div>
 </form></dialog>
 
+<dialog id="dlg-usr" style="width:min(480px,calc(100vw - 24px))">
+  <div class="dlg-h"><h2 id="usr-title">Dar acceso al CRM</h2><button type="button" class="btn small" data-close>Cerrar</button></div>
+  <form id="usr-form" method="dialog" style="display:grid;gap:12px;padding:16px">
+    <label class="f">Persona del equipo<select id="u-equipo"></select></label>
+    <label class="f">Correo<input id="u-correo" type="email" required autocomplete="off" placeholder="correo@ejemplo.com"></label>
+    <label class="f">Nombre<input id="u-nombre" type="text" maxlength="80" placeholder="Opcional"></label>
+    <label class="note" style="display:flex;gap:8px;align-items:center"><input id="u-admin" type="checkbox" style="width:auto"> Administrador (puede dar acceso a otros y editar Accesos y Redes)</label>
+    <div id="u-err" class="note" style="color:#e5484d" role="alert"></div>
+    <div class="row" style="justify-content:flex-end"><button type="button" class="btn" data-close>Cancelar</button><button type="submit" class="btn primary" id="usr-save">Crear acceso</button></div>
+  </form>
+  <div id="usr-ok" hidden style="display:grid;gap:12px;padding:16px">
+    <p class="note" style="margin:0">Pásale este mensaje a la persona. La contraseña no se vuelve a mostrar; si se pierde, crea una nueva.</p>
+    <textarea id="usr-msg" rows="7" readonly></textarea>
+    <div class="row" style="justify-content:flex-end"><button type="button" class="btn" id="usr-copy">Copiar</button><a class="btn primary" id="usr-wa" target="_blank" rel="noopener">Enviar por WhatsApp</a></div>
+  </div>
+</dialog>
 <dialog id="dlg-member"><form id="form-member" method="dialog">
   <div class="dlg-h"><h2 id="member-title">Persona del equipo</h2><button type="button" class="btn small" data-close>Cerrar</button></div>
   <div class="dlg-b"><div class="grid2">
@@ -948,7 +965,8 @@ function lineChart(C){
 }
 
 // ---------- EQUIPO ----------
-function renderEquipo(){
+function renderEquipo(){renderEquipoBase();if(usrAdmin)$('#v-equipo').append(usuariosBox())}
+function renderEquipoBase(){
   const v=$('#v-equipo');v.replaceChildren();
   v.append(h('div',{class:'section-head'},h('h2',{text:'Equipo'}),h('span',{class:'spacer'}),h('button',{class:'btn primary',disabled:!canWrite,onclick:()=>openMember()},'Agregar persona')));
   if(!teamReady){v.append(h('div',{class:'panel empty',text:'Cargando…'}));return}
@@ -969,6 +987,55 @@ function renderEquipo(){
   v.append(grid);
   v.append(h('p',{class:'note',style:'margin-top:16px',text:'En cada publicación eliges quién diseña, quién hace la parte de desarrollo (si aplica) y quién publica. La pestaña Hoy le muestra a cada uno lo suyo.'}));
 }
+// ---------- USUARIOS DEL CRM (solo administradores) ----------
+// Quién puede entrar al CRM. Usa la función crm-usuarios de Supabase; no envía correos:
+// genera una contraseña temporal que se le pasa a la persona, y el CRM le pide cambiarla al entrar.
+let usuarios=[], usrAdmin=false, usrError=null, usrCargando=false;
+async function usrApi(body){const sb=window.__sb;const{data}=await sb.auth.getSession();
+  const r=await fetch(FN+'crm-usuarios',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+(data.session?.access_token||''),apikey:CFG.SUPABASE_ANON_KEY},body:JSON.stringify(body)});
+  let j={};try{j=await r.json()}catch(e){}if(!r.ok)throw new Error(j.error||'No se pudo completar');return j}
+async function loadUsuarios(){const sb=window.__sb;if(!sb||usrCargando)return;usrCargando=true;
+  try{const ad=await sb.rpc('soy_admin_crm');usrAdmin=!ad.error&&ad.data===true;
+    if(usrAdmin){try{usuarios=(await usrApi({accion:'listar'})).usuarios||[];usrError=null}catch(e){usrError=e.message}}}
+  finally{usrCargando=false}renderEquipo()}
+function fechaHum(iso){if(!iso)return 'nunca';const d=new Date(iso);return d.toLocaleDateString('es-CO',{day:'numeric',month:'short'})+' '+d.toLocaleTimeString('es-CO',{hour:'numeric',minute:'2-digit'})}
+function usuariosBox(){
+  const box=h('div',{class:'panel',style:'margin-top:20px'},
+    h('div',{class:'section-head',style:'margin:0 0 8px'},h('h2',{text:'Quién puede entrar al CRM'}),h('span',{class:'spacer'}),h('button',{class:'btn primary',type:'button',onclick:()=>openUsuario()},'Dar acceso')),
+    h('p',{class:'note',style:'margin:0 0 12px',text:'Solo los administradores ven esta parte. Al dar acceso se crea una contraseña temporal para que se la pases a la persona; al entrar, el CRM le pide crear la suya. Los administradores además pueden editar Accesos y Redes.'}));
+  if(usrError){box.append(h('p',{class:'note',style:'color:var(--danger,#e5484d)',text:'No se pudo cargar la lista: '+usrError}));return box}
+  if(!usuarios.length){box.append(h('p',{class:'note',text:'Cargando…'}));return box}
+  const lista=h('div',{class:'usr-list'});
+  for(const u of usuarios){
+    const quitar=h('button',{class:'btn small danger',type:'button',hidden:u.yo},'Quitar acceso');
+    quitar.onclick=async()=>{if(!quitar.dataset.armed){quitar.dataset.armed='1';quitar.textContent='¿Seguro? Toca otra vez';return}
+      quitar.disabled=true;try{await usrApi({accion:'quitar',id:u.id});toast('Acceso quitado');loadUsuarios()}catch(e){toast(e.message);quitar.disabled=false}};
+    const adm=h('input',{type:'checkbox',disabled:u.yo});adm.checked=u.admin;
+    adm.onchange=async()=>{adm.disabled=true;try{await usrApi({accion:'admin',id:u.id,valor:adm.checked});toast(adm.checked?'Ahora es administrador':'Ya no es administrador');loadUsuarios()}catch(e){toast(e.message);adm.checked=!adm.checked;adm.disabled=false}};
+    lista.append(h('div',{class:'usr'},
+      h('div',{class:'usr-i'},h('b',{text:u.nombre||u.email}),u.nombre?h('span',{class:'note',text:u.email}):null,
+        h('span',{class:'note',text:(u.yo?'Tú · ':'')+(u.pendiente?'Aún no ha creado su contraseña':'Último ingreso: '+fechaHum(u.ultimo))})),
+      h('label',{class:'usr-adm note'},adm,' Administrador'),
+      h('div',{class:'row'},h('button',{class:'btn small',type:'button',onclick:()=>nuevaClave(u)},'Nueva contraseña'),quitar)));
+  }
+  box.append(lista);return box}
+function mostrarClave(email,clave,titulo){
+  const txt='Hola, ya tienes acceso al CRM.\nEntra a '+location.origin+location.pathname+'\nCorreo: '+email+'\nContraseña temporal: '+clave+'\nAl entrar te pedirá crear tu propia contraseña.';
+  $('#usr-title').textContent=titulo;$('#usr-form').hidden=true;$('#usr-ok').hidden=false;$('#usr-msg').value=txt;
+  $('#usr-wa').href='https://wa.me/?text='+encodeURIComponent(txt);if(!$('#dlg-usr').open)$('#dlg-usr').showModal()}
+async function nuevaClave(u){try{const r=await usrApi({accion:'clave',id:u.id});mostrarClave(r.email,r.clave,'Nueva contraseña temporal');loadUsuarios()}catch(e){toast(e.message)}}
+function openUsuario(){$('#usr-title').textContent='Dar acceso al CRM';$('#usr-form').hidden=false;$('#usr-ok').hidden=true;
+  $('#u-correo').value='';$('#u-nombre').value='';$('#u-admin').checked=false;$('#u-err').textContent='';
+  const sel=$('#u-equipo');const libres=team.filter(t=>!usuarios.some(u=>u.email===(t.correo||'').toLowerCase()));
+  sel.replaceChildren(h('option',{value:'',text:'Otra persona'}),...libres.map(t=>h('option',{value:t.id,text:t.nombre+(t.correo?' ('+t.correo+')':'')})));
+  sel.onchange=()=>{const t=team.find(x=>x.id===sel.value);if(t){$('#u-nombre').value=t.nombre;if(t.correo)$('#u-correo').value=t.correo}};
+  $('#dlg-usr').showModal()}
+$('#usr-form').addEventListener('submit',async ev=>{ev.preventDefault();const b=$('#usr-save');b.disabled=true;$('#u-err').textContent='';
+  try{const r=await usrApi({accion:'crear',email:$('#u-correo').value.trim(),nombre:$('#u-nombre').value.trim(),admin:$('#u-admin').checked});
+    const t=team.find(x=>x.id===$('#u-equipo').value);if(t&&!t.correo){try{await db.collection('equipo').doc(t.id).update({correo:r.email})}catch(e){}}
+    mostrarClave(r.email,r.clave,'Acceso creado');loadUsuarios()}catch(e){$('#u-err').textContent=e.message}finally{b.disabled=false}});
+$('#usr-copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText($('#usr-msg').value);toast('Copiado')}catch(e){$('#usr-msg').select();toast('Selecciona y copia el texto')}});
+
 let editingMember=null;
 function openMember(m){editingMember=m||null;$('#m-nombre').value=m?.nombre||'';$('#m-rol').value=m?.rol||'Diseño';$('#m-correo').value=m?.correo||'';
   const d=$('#member-del');d.hidden=!m;d.textContent='Quitar del equipo';d.dataset.armed='';$('#dlg-member').showModal()}
@@ -1236,7 +1303,7 @@ render();
   if(user){try{const c=await user.can('data.write');if(c===false)canWrite=false}catch(e){}}
   let confirmed=0;const timer=setTimeout(()=>{if(confirmed<2)setStatus('Los datos aún no cargan; puede que estén desactualizados')},10000);
   const done=()=>{confirmed++;if(confirmed>=2){clearTimeout(timer);setStatus(canWrite?'Guardado en línea':'Solo lectura')}};
-  loadAccesos();loadRedes();escucharRedes();
+  loadAccesos();loadRedes();escucharRedes();loadUsuarios();
   db.collection('tareas').onSnapshot(s=>{tareas=s.docs.map(d=>({id:d.id,...d.data()}));tareasReady=true;render()},()=>{tareasReady=true;render()});
   let c1=false,c2=false;
   db.collection('campanas').onSnapshot(s=>{camps=s.docs.map(d=>({id:d.id,...d.data()}));campsReady=true;render()},()=>{campsReady=true;render()});
