@@ -46,6 +46,10 @@ Deno.serve(async (req) => {
     const { data } = await admin.from("crm_admins").select("email");
     return new Set((data ?? []).map((r) => String(r.email).toLowerCase()));
   };
+  const lectores = async () => {
+    const { data } = await admin.from("crm_lectores").select("email");
+    return new Set((data ?? []).map((r) => String(r.email).toLowerCase()));
+  };
   const buscar = async (id: unknown) => {
     if (typeof id !== "string") return null;
     const { data } = await admin.auth.admin.getUserById(id);
@@ -57,10 +61,11 @@ Deno.serve(async (req) => {
       const { data, error } = await admin.auth.admin.listUsers({ page: 1, perPage: 200 });
       if (error) throw error;
       const ad = await admins();
+      const lec = await lectores();
       const usuarios = data.users.map((u) => ({
         id: u.id, email: u.email, nombre: u.user_metadata?.nombre ?? "",
         creado: u.created_at, ultimo: u.last_sign_in_at ?? null,
-        admin: ad.has(String(u.email).toLowerCase()), pendiente: !!u.user_metadata?.cambiar_clave,
+        admin: ad.has(String(u.email).toLowerCase()), lector: lec.has(String(u.email).toLowerCase()), pendiente: !!u.user_metadata?.cambiar_clave,
         yo: String(u.email).toLowerCase() === yo,
       })).sort((a, b) => String(a.email).localeCompare(String(b.email)));
       return res({ usuarios });
@@ -76,6 +81,7 @@ Deno.serve(async (req) => {
       });
       if (error) return res({ error: /already|registered|exists/i.test(error.message) ? "Ese correo ya tiene acceso" : error.message }, 400);
       if (b.admin === true) await admin.from("crm_admins").upsert({ email });
+      if (b.lector === true) await admin.from("crm_lectores").upsert({ email });
       return res({ id: data.user.id, email, clave });
     }
 
@@ -102,11 +108,23 @@ Deno.serve(async (req) => {
       return res({ ok: true });
     }
 
+    if (accion === "lector") {
+      const u = await buscar(b.id);
+      if (!u?.email) return res({ error: "No encontré ese usuario" }, 404);
+      const email = u.email.toLowerCase();
+      const { error } = b.valor === true
+        ? await admin.from("crm_lectores").upsert({ email })
+        : await admin.from("crm_lectores").delete().ilike("email", email);
+      if (error) return res({ error: "Falta activar esta opción en la base de datos (sql/lectores.sql)" }, 400);
+      return res({ ok: true });
+    }
+
     if (accion === "quitar") {
       const u = await buscar(b.id);
       if (!u?.email) return res({ error: "No encontré ese usuario" }, 404);
       if (u.email.toLowerCase() === yo) return res({ error: "No puedes quitarte el acceso a ti misma" }, 400);
       await admin.from("crm_admins").delete().ilike("email", u.email.toLowerCase());
+      await admin.from("crm_lectores").delete().ilike("email", u.email.toLowerCase());
       const { error } = await admin.auth.admin.deleteUser(u.id);
       if (error) throw error;
       return res({ ok: true });
